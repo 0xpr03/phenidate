@@ -26,6 +26,16 @@
         );
     in
     {
+      # gpui needs a newer Rust than nixpkgs ships, so build with the overlay's.
+      packages = forAllSystems (pkgs: {
+        default = pkgs.callPackage ./package.nix {
+          rustPlatform = pkgs.makeRustPlatform {
+            cargo = pkgs.rust-bin.stable.latest.minimal;
+            rustc = pkgs.rust-bin.stable.latest.minimal;
+          };
+        };
+      });
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = [
@@ -45,6 +55,6 @@
         };
       });
 
-      formatter = forAllSystems (pkgs: pkgs.nixfmt);
+      formatter = forAllSystems (pkgs: pkgs.nixfmt-tree);
     };
 }

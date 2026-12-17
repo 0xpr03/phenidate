@@ -19,6 +19,8 @@ just autostart on   # start at login
 just                # list all commands
 ```
 
+Or without cloning: `nix run github:0xpr03/phenidate`.
+
 More details: [docs/usage.md](docs/usage.md).
 
 ## License
