@@ -1,0 +1,16 @@
+[package]
+name = "phenidate-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = "0.3"
+gpui-component = "1.0"
+gpui_platform = { version = "0.3", features = ["runtime_shaders", "font-kit"] }
+phenidate-protocol = { version = "0.1.0", path = "../protocol" }
+
+[lints]
+workspace = true
