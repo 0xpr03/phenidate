@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, bail};
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSView, NSWindow, NSWindowCollectionBehavior};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSView, NSWindow, NSWindowCollectionBehavior,
+};
 use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -57,6 +60,21 @@ pub fn prepare_lock_window(window: &Window) -> Result<()> {
         ns_window.setFrame_display(screen.frame(), false);
     }
     ns_window.orderOut(None);
+    Ok(())
+}
+
+/// A window should be reachable with Cmd-Tab and the Dock; a desktop background not.
+pub fn set_dock_icon(shown: bool) -> Result<()> {
+    let mtm = MainThreadMarker::new().context("main thread")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(if shown {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    });
+    if shown {
+        app.activate();
+    }
     Ok(())
 }
 

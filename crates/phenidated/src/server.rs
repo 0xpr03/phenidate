@@ -20,6 +20,8 @@ pub enum UserEvent {
     Locked(bool),
     /// The lock-screen preview started by this generation has run its time.
     PreviewEnd(u64),
+    /// System audio access changed, or its prompt was answered.
+    AudioAccess(phenidate_protocol::AudioAccess),
     /// Once per second: check displays and audio capture health.
     Tick,
 }

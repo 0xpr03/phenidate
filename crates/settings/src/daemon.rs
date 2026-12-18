@@ -5,8 +5,12 @@ use std::time::Duration;
 
 use gpui::{App, BorrowAppContext, Global};
 use phenidate_protocol::{
-    DisplayInfo, Event, Request, Settings, Telemetry, read_msg, socket_path, write_msg,
+    AudioAccess, DisplayInfo, Event, Request, Settings, Telemetry, read_msg, socket_path, write_msg,
 };
+
+/// The daemon only answers requests, so state it changes on its own (audio access,
+/// tray clicks) is polled.
+const STATE_POLL: Duration = Duration::from_secs(2);
 
 /// Mirror of the daemon's state, readable from setting field closures.
 #[derive(Default)]
@@ -14,6 +18,7 @@ pub struct Daemon {
     pub settings: Settings,
     pub displays: Vec<DisplayInfo>,
     pub launch_at_login: bool,
+    pub audio_access: AudioAccess,
     pub telemetry: Option<Telemetry>,
     pub connected: bool,
     pub error: Option<String>,
@@ -56,6 +61,12 @@ impl Daemon {
         cx.refresh_windows();
     }
 
+    pub fn send(cx: &mut App, request: Request) {
+        if let Some(tx) = &Self::get(cx).requests {
+            let _ = tx.send(request);
+        }
+    }
+
     pub fn handle(&mut self, incoming: Incoming) {
         match incoming {
             Incoming::Connected(tx) => {
@@ -71,10 +82,12 @@ impl Daemon {
                 settings,
                 displays,
                 launch_at_login,
+                audio_access,
             }) => {
                 self.settings = settings;
                 self.displays = displays;
                 self.launch_at_login = launch_at_login;
+                self.audio_access = audio_access;
                 self.error = None;
             }
             Incoming::Event(Event::Telemetry(t)) => self.telemetry = Some(t),
@@ -111,6 +124,12 @@ fn run(stream: UnixStream, out: &mpsc::Sender<Incoming>) -> std::io::Result<()> 
             if write_msg(&mut writer, &request).is_err() {
                 break;
             }
+        }
+    });
+    let poll = tx.clone();
+    std::thread::spawn(move || {
+        while poll.send(Request::GetState).is_ok() {
+            std::thread::sleep(STATE_POLL);
         }
     });
     if out.send(Incoming::Connected(tx)).is_err() {

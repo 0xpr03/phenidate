@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use phenidate_protocol::{DisplayInfo, Settings};
+use phenidate_protocol::{AudioAccess, DisplayInfo, Settings};
 use tray_icon::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
@@ -20,6 +20,8 @@ pub enum Action {
     Panel(PanelKind),
     LockScreen,
     PreviewLockScreen,
+    Windowed,
+    AudioAccess,
     OpenSettings,
     LaunchAtLogin(bool),
     Quit,
@@ -96,14 +98,31 @@ fn build_menu(
     settings: &Settings,
     displays: &[DisplayInfo],
     login: bool,
+    audio: AudioAccess,
 ) -> Result<(Menu, HashMap<MenuId, Action>)> {
     let mut b = Builder {
         actions: HashMap::new(),
     };
     let menu = Menu::new();
 
+    match audio {
+        AudioAccess::Granted => {}
+        AudioAccess::Denied => {
+            menu.append(&b.item(
+                "No audio access: open System Settings…",
+                Action::AudioAccess,
+            ))?;
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+        AudioAccess::Unknown => {
+            menu.append(&b.item("Allow audio access…", Action::AudioAccess))?;
+            menu.append(&PredefinedMenuItem::separator())?;
+        }
+    }
+
     menu.append(&b.check("Show visualizer", settings.enabled, Action::ToggleEnabled))?;
     menu.append(&b.item("Move to the screen I'm using", Action::Here))?;
+    menu.append(&b.check("Show in a window", settings.windowed, Action::Windowed))?;
 
     let mut display_items = vec![
         b.check(
@@ -190,11 +209,12 @@ impl Tray {
         settings: &Settings,
         displays: &[DisplayInfo],
         login: bool,
+        audio: AudioAccess,
     ) -> Result<Self> {
         MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             let _ = proxy.send_event(UserEvent::Menu(event.id));
         })));
-        let (menu, actions) = build_menu(settings, displays, login)?;
+        let (menu, actions) = build_menu(settings, displays, login, audio)?;
         let icon = TrayIconBuilder::new()
             .with_icon_templated(icon()?)
             .with_tooltip("phenidate")
@@ -211,8 +231,14 @@ impl Tray {
         self.actions.get(id).cloned()
     }
 
-    pub fn sync(&mut self, settings: &Settings, displays: &[DisplayInfo], login: bool) {
-        match build_menu(settings, displays, login) {
+    pub fn sync(
+        &mut self,
+        settings: &Settings,
+        displays: &[DisplayInfo],
+        login: bool,
+        audio: AudioAccess,
+    ) {
+        match build_menu(settings, displays, login, audio) {
             Ok((menu, actions)) => {
                 self.icon.set_menu(Some(Box::new(menu)));
                 self.actions = actions;

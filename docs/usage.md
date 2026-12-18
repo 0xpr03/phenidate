@@ -1,8 +1,17 @@
 # Usage
 
 While running, phenidate has a menu bar icon (equaliser glyph plus the current BPM) with
-show/hide, "move to the screen I'm using", display, brightness, audio source and panel
-choices, "show on lock screen", settings, launch at login and quit.
+show/hide, "move to the screen I'm using", "show in a window", display, brightness, audio
+source and panel choices, "show on lock screen", settings, launch at login and quit.
+
+## Audio access
+
+phenidate needs "System Audio Recording Only" access. macOS asks once, on the first start;
+without access the dashboard renders but only sees silence. The menu bar menu and the
+Audio page of the settings show the current state: while undecided they can ask again,
+after a denial they open System Settings → Privacy & Security → Screen & System Audio
+Recording, where `phenidated` has a switch. If it is missing from that list, add the
+binary with "+" (⌘⇧G and the output of `readlink -f $(which phenidated)`).
 
 "Show on lock screen" is off by default: it uses private SkyLight APIs (as SkyLightWindow
 and Sapphire do) to place a window above the lock screen, so anyone at the machine sees
@@ -17,7 +26,7 @@ the dashboard while it is locked.
 | `just hide` / `just show` / `just toggle` | Stop / resume rendering; analysis keeps running |
 | `just dim 40` | Brightness in percent |
 | `just settings` | Settings window (display, audio source, visual delay, panels, live view) |
-| `just window` | Run in a normal window on the built-in display, for testing |
+| `just window` | Run in a normal window on the built-in display in the foreground, for testing (the "Show as" setting makes the window permanent) |
 | `just displays` | List displays with their stable ids |
 | `just logs` | Follow the log |
 | `just` | List all commands |

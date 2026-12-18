@@ -12,7 +12,7 @@ use gpui_component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings,
 };
 use gpui_component::{Theme, ThemeMode};
-use phenidate_protocol::Panels;
+use phenidate_protocol::{AudioAccess, Panels, Request};
 
 use daemon::{Daemon, Incoming};
 
@@ -129,6 +129,31 @@ fn display_options(cx: &App) -> Vec<(SharedString, SharedString)> {
     options
 }
 
+fn audio_access_view(cx: &App) -> impl IntoElement + use<> {
+    let access = Daemon::get(cx).audio_access;
+    let (text, color) = match access {
+        AudioAccess::Granted => ("Allowed", 0x86efac),
+        AudioAccess::Denied => ("Denied: the visualizer only sees silence", 0xfca5a5),
+        AudioAccess::Unknown => ("Not decided yet", 0xfde68a),
+    };
+    let button = if access == AudioAccess::Unknown {
+        Button::new("request-audio-access")
+            .label("Ask for access")
+            .on_click(|_, _, cx| Daemon::send(cx, Request::RequestAudioAccess))
+    } else {
+        Button::new("open-audio-settings")
+            .label("Open System Settings")
+            .on_click(|_, _, cx| Daemon::send(cx, Request::OpenAudioSettings))
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(div().text_color(rgb(color)).child(text))
+        .child(button)
+}
+
 fn panel_switch(
     title: &'static str,
     get: fn(&Panels) -> bool,
@@ -156,6 +181,29 @@ impl Render for SettingsWindow {
                     .title("Where to render")
                     .item(
                         SettingItem::new(
+                            "Show as",
+                            SettingField::dropdown(
+                                vec![
+                                    ("background".into(), "Desktop background".into()),
+                                    ("window".into(), "Window".into()),
+                                ],
+                                |cx| {
+                                    if Daemon::get(cx).settings.windowed {
+                                        "window".into()
+                                    } else {
+                                        "background".into()
+                                    }
+                                },
+                                |v, cx| Daemon::update(cx, |s| s.windowed = v == "window"),
+                            ),
+                        )
+                        .description(
+                            "A window can be moved, resized and put in full screen. Closing it \
+                             hides the visualizer; the menu bar icon brings it back.",
+                        ),
+                    )
+                    .item(
+                        SettingItem::new(
                             "Display",
                             SettingField::dropdown(
                                 display_options(cx),
@@ -163,7 +211,7 @@ impl Render for SettingsWindow {
                                 |v, cx| Daemon::update(cx, |s| s.display = v.to_string()),
                             ),
                         )
-                        .description("Which screen shows the visualizer as its background."),
+                        .description("Which screen shows the visualizer."),
                     )
                     .item(
                         SettingItem::new(
@@ -182,6 +230,17 @@ impl Render for SettingsWindow {
             SettingPage::new("Audio").group(
                 SettingGroup::new()
                     .title("Input")
+                    .item(
+                        SettingItem::new(
+                            "System audio access",
+                            SettingField::render(|_, _, cx| audio_access_view(cx)),
+                        )
+                        .description(
+                            "macOS lists it under Privacy & Security → Screen & System Audio \
+                             Recording → System Audio Recording Only, as phenidated. macOS \
+                             asks only once; after that, switch it there.",
+                        ),
+                    )
                     .item(
                         SettingItem::new(
                             "Source",
@@ -261,8 +320,8 @@ impl Render for SettingsWindow {
                             ),
                         )
                         .description(
-                            "Rendering pauses while the desktop is covered and drops to 8 fps \
-                             during silence.",
+                            "Rendering pauses while the desktop is covered and once the \
+                             timeline has scrolled empty during silence.",
                         ),
                     )
                     .item(SettingItem::new(

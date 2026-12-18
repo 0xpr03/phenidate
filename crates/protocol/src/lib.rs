@@ -27,6 +27,8 @@ pub struct Settings {
     pub lock_screen: bool,
     /// Frame rate cap; the dashboard does not need the 120 Hz some displays run at.
     pub max_fps: u32,
+    /// A normal window instead of the desktop background.
+    pub windowed: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             panels: Panels::default(),
             lock_screen: false,
             max_fps: 60,
+            windowed: false,
         }
     }
 }
@@ -70,6 +73,17 @@ pub struct DisplayInfo {
     pub name: String,
     pub builtin: bool,
     pub focused: bool,
+}
+
+/// Whether the daemon may capture system audio. Without access the tap delivers silence.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioAccess {
+    Granted,
+    Denied,
+    /// Never asked, or the check itself failed.
+    #[default]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,6 +120,10 @@ pub enum Request {
     PreviewLockScreen,
     /// Start the daemon at login (a per-user LaunchAgent) or stop doing so.
     SetLaunchAtLogin { enabled: bool },
+    /// Ask for system audio access again, resetting an earlier denial.
+    RequestAudioAccess,
+    /// Open the Privacy & Security pane that lists system audio access.
+    OpenAudioSettings,
     /// Shut the daemon down.
     Quit,
 }
@@ -118,6 +136,8 @@ pub enum Event {
         displays: Vec<DisplayInfo>,
         #[serde(default)]
         launch_at_login: bool,
+        #[serde(default)]
+        audio_access: AudioAccess,
     },
     Telemetry(Telemetry),
     Error {

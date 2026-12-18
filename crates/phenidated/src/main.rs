@@ -3,6 +3,7 @@ mod desktop;
 mod displays;
 mod engine;
 mod login;
+mod permission;
 mod server;
 mod skylight;
 mod tray;
@@ -15,7 +16,7 @@ use clap::Parser;
 use objc2::MainThreadMarker;
 use phenidate_analysis::Config;
 use phenidate_capture::Source;
-use phenidate_protocol::{DisplayInfo, Event, Request, Settings};
+use phenidate_protocol::{AudioAccess, DisplayInfo, Event, Request, Settings};
 use phenidate_render::{Input, Renderer, timeline_seconds};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -89,6 +90,9 @@ struct App {
     settings: Settings,
     source_label: String,
     desktop_level: bool,
+    /// `--windowed`: a foreground run that ignores `settings.windowed` and quits on close.
+    cli_windowed: bool,
+    audio_access: AudioAccess,
     /// Overrides `settings.display` for this run only (from `--display`).
     display_override: Option<String>,
     proxy: winit::event_loop::EventLoopProxy<UserEvent>,
@@ -516,6 +520,49 @@ impl App {
         }
     }
 
+    /// Restarts capture on a grant: a tap created without access stays silent.
+    fn set_audio_access(&mut self, access: AudioAccess) {
+        if access == self.audio_access {
+            return;
+        }
+        log::info!("system audio access: {access:?}");
+        self.audio_access = access;
+        self.sync_tray();
+        if access == AudioAccess::Granted {
+            self.start_engine();
+        }
+    }
+
+    /// Prompts if access was never decided; macOS won't prompt again after a denial,
+    /// so this opens System Settings instead.
+    fn ask_audio_access(&mut self) -> Result<()> {
+        match self.audio_access {
+            AudioAccess::Granted => Ok(()),
+            AudioAccess::Denied => permission::open_system_settings(),
+            AudioAccess::Unknown => {
+                let proxy = self.proxy.clone();
+                permission::request(move |granted| {
+                    let _ = proxy.send_event(UserEvent::AudioAccess(if granted {
+                        AudioAccess::Granted
+                    } else {
+                        AudioAccess::Denied
+                    }));
+                })
+            }
+        }
+    }
+
+    fn set_windowed(&mut self, event_loop: &ActiveEventLoop, windowed: bool) -> Result<()> {
+        self.desktop_level = !windowed;
+        desktop::set_dock_icon(windowed)?;
+        self.outputs.clear();
+        self.create_outputs(event_loop)?;
+        if windowed && let Some(out) = self.outputs.iter().find(|o| !o.lock) {
+            out.window.focus_window();
+        }
+        Ok(())
+    }
+
     fn display_infos(&self) -> Vec<DisplayInfo> {
         MainThreadMarker::new()
             .map(|mtm| {
@@ -538,6 +585,7 @@ impl App {
             settings: self.settings.clone(),
             displays: self.display_infos(),
             launch_at_login: login::enabled(),
+            audio_access: self.audio_access,
         }
     }
 
@@ -546,7 +594,7 @@ impl App {
         let login = login::enabled();
         self.tray_login = login;
         if let Some(tray) = &mut self.tray {
-            tray.sync(&self.settings, &displays, login);
+            tray.sync(&self.settings, &displays, login, self.audio_access);
         }
     }
 
@@ -582,6 +630,11 @@ impl App {
                     .with_context(|| format!("start {}", settings_bin.display()))?;
                 return Ok(());
             }
+            Action::Windowed => s.windowed = !s.windowed,
+            Action::AudioAccess => {
+                self.ask_audio_access()?;
+                return Ok(());
+            }
             Action::LaunchAtLogin(enable) => {
                 login::set(enable)?;
                 self.sync_tray();
@@ -613,7 +666,9 @@ impl App {
         }
         let display_changed =
             old.display != self.settings.display && self.display_override.is_none();
-        if display_changed || old.lock_screen != self.settings.lock_screen {
+        if old.windowed != self.settings.windowed && !self.cli_windowed {
+            self.set_windowed(event_loop, self.settings.windowed)?;
+        } else if display_changed || old.lock_screen != self.settings.lock_screen {
             self.outputs.clear();
             self.create_outputs(event_loop)?;
         }
@@ -665,6 +720,22 @@ impl ApplicationHandler<UserEvent> for App {
                 self.sync_tray();
                 let _ = reply.send(self.state_event());
             }
+            UserEvent::Request(Request::RequestAudioAccess, reply) => {
+                if let Err(e) = self.ask_audio_access() {
+                    let _ = reply.send(Event::Error {
+                        message: format!("{e:#}"),
+                    });
+                }
+                let _ = reply.send(self.state_event());
+            }
+            UserEvent::Request(Request::OpenAudioSettings, reply) => {
+                if let Err(e) = permission::open_system_settings() {
+                    let _ = reply.send(Event::Error {
+                        message: format!("{e:#}"),
+                    });
+                }
+            }
+            UserEvent::AudioAccess(access) => self.set_audio_access(access),
             UserEvent::Request(Request::PreviewLockScreen, reply) => {
                 self.start_preview();
                 let _ = reply.send(self.state_event());
@@ -707,6 +778,7 @@ impl ApplicationHandler<UserEvent> for App {
                 &self.settings,
                 &displays,
                 login::enabled(),
+                self.audio_access,
             ) {
                 Ok(tray) => self.tray = Some(tray),
                 Err(e) => log::warn!("menu bar icon unavailable: {e:#}"),
@@ -750,7 +822,15 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested if self.cli_windowed => event_loop.exit(),
+            // The daemon keeps running in the menu bar; "Show visualizer" reopens it.
+            WindowEvent::CloseRequested => {
+                let mut s = self.settings.clone();
+                s.enabled = false;
+                if let Err(e) = self.apply(event_loop, s) {
+                    log::warn!("hiding the window failed: {e:#}");
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let (Some(gpu), Some(out)) = (
                     &self.gpu,
@@ -841,7 +921,8 @@ enum Autostart {
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// Show a normal window instead of rendering behind the desktop icons.
+    /// Show a normal window instead of rendering behind the desktop icons, in the
+    /// foreground for this run only (the `windowed` setting does it permanently).
     #[arg(long)]
     windowed: bool,
     /// Displays to render on for this run: all, focused, builtin, a display id or a name.
@@ -1010,8 +1091,9 @@ fn main() -> Result<()> {
         config.source = source;
     }
 
+    let windowed = args.windowed || config.windowed;
     let event_loop = EventLoop::<UserEvent>::with_user_event()
-        .with_activation_policy(if args.windowed {
+        .with_activation_policy(if windowed {
             ActivationPolicy::Regular
         } else {
             ActivationPolicy::Accessory
@@ -1024,11 +1106,20 @@ fn main() -> Result<()> {
     skylight::spawn_lock_watcher(move |locked| {
         let _ = lock_proxy.send_event(UserEvent::Locked(locked));
     })?;
+    let audio_access = permission::status();
     let tick_proxy = proxy.clone();
     std::thread::Builder::new()
         .name("tick".into())
         .spawn(move || {
+            // Checked here because each check is a synchronous call to tccd, and it
+            // catches access switched on in System Settings.
+            let mut access = audio_access;
             while tick_proxy.send_event(UserEvent::Tick).is_ok() {
+                let now = permission::status();
+                if now != access {
+                    access = now;
+                    let _ = tick_proxy.send_event(UserEvent::AudioAccess(now));
+                }
                 std::thread::sleep(Duration::from_secs(1));
             }
         })?;
@@ -1040,7 +1131,9 @@ fn main() -> Result<()> {
         engine: None,
         settings: config,
         source_label: String::new(),
-        desktop_level: !args.windowed,
+        desktop_level: !windowed,
+        cli_windowed: args.windowed,
+        audio_access,
         display_override: args.display,
         proxy,
         tray: None,
@@ -1056,6 +1149,12 @@ fn main() -> Result<()> {
         pending_layout: None,
         engine_started: Instant::now(),
     };
+    log::info!("system audio access: {:?}", app.audio_access);
+    if app.audio_access == AudioAccess::Unknown
+        && let Err(e) = app.ask_audio_access()
+    {
+        log::warn!("requesting system audio access failed: {e:#}");
+    }
     app.start_engine();
     event_loop.run_app(&mut app)?;
     let _ = std::fs::remove_file(phenidate_protocol::socket_path());
