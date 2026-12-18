@@ -11,6 +11,10 @@ pub use dashboard::{Input, Trend};
 pub use text::{Align, Font, Text};
 
 const SPECTRO_COLUMNS: u32 = 1024;
+/// The playhead and the visual delay show the timeline slightly behind the newest
+/// column; the rings keep these extra columns so the left edge never wraps around to
+/// the newest data.
+const RING_COLUMNS: u32 = SPECTRO_COLUMNS + 128;
 
 /// Seconds of history the timeline panel spans at this analysis frame rate.
 pub fn timeline_seconds(frame_rate: f32) -> f32 {
@@ -39,6 +43,8 @@ struct SpectroUniform {
     hi: [f32; 2],
     head: f32,
     columns: f32,
+    visible: f32,
+    _pad: f32,
 }
 
 struct Spectrogram {
@@ -185,7 +191,7 @@ impl Renderer {
         });
         Self {
             spectro: Spectrogram::new(device, queue, format),
-            series: series::Series::new(device, format, SPECTRO_COLUMNS),
+            series: series::Series::new(device, format, RING_COLUMNS, SPECTRO_COLUMNS),
             screen,
             screen_group,
             prim_pipeline,
@@ -322,7 +328,7 @@ impl Spectrogram {
             &wgpu::TextureDescriptor {
                 label: Some("spectrogram"),
                 size: wgpu::Extent3d {
-                    width: SPECTRO_COLUMNS,
+                    width: RING_COLUMNS,
                     height: BANDS as u32,
                     depth_or_array_layers: 1,
                 },
@@ -334,7 +340,7 @@ impl Spectrogram {
                 view_formats: &[],
             },
             wgpu::util::TextureDataOrder::LayerMajor,
-            &vec![0u8; SPECTRO_COLUMNS as usize * BANDS],
+            &vec![0u8; RING_COLUMNS as usize * BANDS],
         );
         // Repeat on u makes the ring buffer wrap seamlessly, including under filtering.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -415,7 +421,7 @@ impl Spectrogram {
                     texture: &self.texture,
                     mip_level: 0,
                     origin: wgpu::Origin3d {
-                        x: (self.written % SPECTRO_COLUMNS as u64) as u32,
+                        x: (self.written % RING_COLUMNS as u64) as u32,
                         y: 0,
                         z: 0,
                     },
@@ -446,7 +452,7 @@ impl Spectrogram {
         hi: [f32; 2],
         input: &Input<'_>,
     ) {
-        let newest = self.written.saturating_sub(1) % SPECTRO_COLUMNS as u64;
+        let newest = self.written.saturating_sub(1) % RING_COLUMNS as u64;
         let behind = ((self.last_time - input.now) * input.frame_rate as f64) as f32;
         queue.write_buffer(
             &self.params,
@@ -456,7 +462,9 @@ impl Spectrogram {
                 lo,
                 hi,
                 head: newest as f32 - behind,
-                columns: SPECTRO_COLUMNS as f32,
+                columns: RING_COLUMNS as f32,
+                visible: SPECTRO_COLUMNS as f32,
+                _pad: 0.0,
             }),
         );
     }

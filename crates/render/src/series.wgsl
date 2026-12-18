@@ -5,7 +5,10 @@ struct Timeline {
     screen: vec2f,
     // Texture column (fractional) shown at the right edge.
     head: f32,
+    // Ring texture width, and how many of its columns the panel spans.
     columns: f32,
+    visible: f32,
+    pad: f32,
 }
 
 @group(0) @binding(0) var<uniform> tl: Timeline;
@@ -75,8 +78,8 @@ fn over(top: vec4f, bottom: vec4f) -> vec4f {
 fn fs(in: Out) -> @location(0) vec4f {
     let size = in.hi - in.lo;
     let u = (in.p.x - in.lo.x) / size.x;
-    let px_per_column = size.x / (tl.columns - 1.0);
-    let column = tl.head - (1.0 - u) * (tl.columns - 1.0);
+    let px_per_column = size.x / (tl.visible - 1.0);
+    let column = tl.head - (1.0 - u) * (tl.visible - 1.0);
     let row = i32(in.params.x);
     let half_line = in.params.w * 0.5;
 

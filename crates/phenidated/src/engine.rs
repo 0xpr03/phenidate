@@ -14,6 +14,8 @@ pub struct Shared {
     pub history: History,
     pub trends: Vec<Trend>,
     pub latest_at: Instant,
+    /// Seconds of audio analysed in the newest batch; Core Audio delivers whole IO buffers.
+    pub burst: f64,
 }
 
 impl Shared {
@@ -22,6 +24,7 @@ impl Shared {
             history: History::new(1),
             trends: Vec::new(),
             latest_at: Instant::now(),
+            burst: 0.0,
         }))
     }
 }
@@ -72,6 +75,7 @@ impl Engine {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread_stop = stop.clone();
         let mut analyzer = Analyzer::new(config.clone());
+        let frame_rate = config.frame_rate() as f64;
         std::thread::Builder::new()
             .name("analysis".into())
             .spawn(move || {
@@ -89,7 +93,9 @@ impl Engine {
                         std::thread::sleep(Duration::from_millis(2));
                         continue;
                     }
+                    let mut frames = 0u32;
                     analyzer.push(&chunk, |frame| {
+                        frames += 1;
                         let mut frame = frame.clone();
                         frame.time += offset;
                         let mut shared = shared.lock().expect("analysis state poisoned");
@@ -110,6 +116,10 @@ impl Engine {
                         shared.history.push(frame);
                         shared.latest_at = Instant::now();
                     });
+                    if frames > 0 {
+                        shared.lock().expect("analysis state poisoned").burst =
+                            frames as f64 / frame_rate;
+                    }
                 }
             })?;
         Ok(Self {

@@ -320,8 +320,10 @@ impl Render for SettingsWindow {
                             ),
                         )
                         .description(
-                            "Rendering pauses while the desktop is covered and once the \
-                             timeline has scrolled empty during silence.",
+                            "Rounded down to an even share of the display's refresh rate \
+                             (60 on a 100 Hz display gives 50). Rendering pauses while the \
+                             desktop is covered and once the timeline has scrolled empty \
+                             during silence.",
                         ),
                     )
                     .item(SettingItem::new(

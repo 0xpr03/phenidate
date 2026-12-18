@@ -4,7 +4,10 @@ struct Params {
     hi: vec2f,
     // Texture column of the newest data plus sub-column scroll offset, in columns.
     head: f32,
+    // Ring texture width, and how many of its columns the panel spans.
     columns: f32,
+    visible: f32,
+    pad: f32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -44,7 +47,7 @@ fn magma(t: f32) -> vec3f {
 
 @fragment
 fn fs(in: Out) -> @location(0) vec4f {
-    let column = params.head - (1.0 - in.uv.x) * (params.columns - 1.0);
+    let column = params.head - (1.0 - in.uv.x) * (params.visible - 1.0);
     let u = (column + 0.5) / params.columns;
     let v = in.uv.y;
     let x = textureSample(tex, samp, vec2f(u, v)).r;

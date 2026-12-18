@@ -59,6 +59,8 @@ struct TimelineUniform {
     screen: [f32; 2],
     head: f32,
     columns: f32,
+    visible: f32,
+    _pad: f32,
 }
 
 /// Ring texture of per-hop values sharing the spectrogram's column layout, so both
@@ -70,12 +72,19 @@ pub(crate) struct Series {
     bind_group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
     columns: u32,
+    visible: u32,
     written: u64,
     last_time: f64,
 }
 
 impl Series {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, columns: u32) -> Self {
+    /// A ring of `columns` columns, of which the newest `visible` are shown.
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        columns: u32,
+        visible: u32,
+    ) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("series.wgsl"));
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("series"),
@@ -153,6 +162,7 @@ impl Series {
             bind_group,
             pipeline,
             columns,
+            visible,
             written: 0,
             last_time: f64::NEG_INFINITY,
         }
@@ -214,6 +224,8 @@ impl Series {
                 screen,
                 head: newest as f32 - behind,
                 columns: self.columns as f32,
+                visible: self.visible as f32,
+                _pad: 0.0,
             }),
         );
         let bytes: &[u8] = bytemuck::cast_slice(instances);

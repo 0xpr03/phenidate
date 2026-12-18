@@ -4,6 +4,7 @@ mod displays;
 mod engine;
 mod login;
 mod permission;
+mod playhead;
 mod server;
 mod skylight;
 mod tray;
@@ -44,6 +45,7 @@ struct Output {
     /// Fully covered by other windows; nothing to draw until it becomes visible.
     occluded: bool,
     next_frame: Instant,
+    last_render: Option<Instant>,
 }
 
 /// Rendering pauses only after the timeline has scrolled empty; a lower frame rate
@@ -60,21 +62,34 @@ struct RenderStats {
     busy: Duration,
     worst: Duration,
     since: Option<Instant>,
+    lead: f64,
+    /// Time between frame starts of one window, in seconds; a frame that misses its
+    /// refresh shows up as a long gap.
+    gaps: Vec<f32>,
 }
 
 impl RenderStats {
-    fn record(&mut self, busy: Duration) {
+    fn record(&mut self, gap: Option<Duration>, busy: Duration, lead: f64) {
+        self.lead = lead;
+        // Longer gaps are pauses (silence, hidden), not missed refreshes.
+        if let Some(gap) = gap.filter(|g| *g < Duration::from_millis(250)) {
+            self.gaps.push(gap.as_secs_f32());
+        }
         let since = *self.since.get_or_insert_with(Instant::now);
         self.frames += 1;
         self.busy += busy;
         self.worst = self.worst.max(busy);
         let window = since.elapsed();
         if window >= Duration::from_secs(10) {
+            let mean = self.gaps.iter().sum::<f32>() / self.gaps.len().max(1) as f32;
+            let long = self.gaps.iter().filter(|&&g| g > mean * 1.4).count();
             log::debug!(
-                "render: {:.1} fps, cpu {:.2} ms avg / {:.2} ms max per frame",
+                "render: {:.1} fps, cpu {:.2} ms avg / {:.2} ms max per frame, {long} long \
+                 frame gaps, audio lead {:.1} ms",
                 self.frames as f64 / window.as_secs_f64(),
                 self.busy.as_secs_f64() * 1000.0 / self.frames as f64,
                 self.worst.as_secs_f64() * 1000.0,
+                self.lead * 1000.0,
             );
             *self = Self::default();
         }
@@ -104,6 +119,7 @@ struct App {
     preview: Option<u64>,
     preview_seq: u64,
     quiet_since: Option<Instant>,
+    playhead: playhead::Playhead,
     /// Silent long enough that nothing on screen moves; rendering is paused.
     idle: bool,
     /// `--autostart` can change this from another process.
@@ -161,6 +177,7 @@ impl Gpu {
             lock: false,
             occluded: false,
             next_frame: Instant::now(),
+            last_render: None,
         }
     }
 }
@@ -424,14 +441,14 @@ impl App {
                     String::new()
                 });
             }
-            // One hop behind real time so the right edge always has data.
-            let hop = 1.0 / frame_rate as f64;
-            let elapsed = shared.latest_at.elapsed().as_secs_f64().min(hop);
+            let shown = self
+                .playhead
+                .at(Instant::now(), latest, shared.latest_at, shared.burst);
             let latency = self.settings.latency_ms.max(0.0) as f64 / 1000.0;
             let input = Input {
                 history: &shared.history,
                 trends: &shared.trends,
-                now: latest - hop + elapsed - latency,
+                now: shown - latency,
                 frame_rate,
                 config: &config,
                 source: &self.source_label,
@@ -449,7 +466,9 @@ impl App {
         }
         out.window.pre_present_notify();
         gpu.queue.present(frame);
-        self.stats.record(started.elapsed());
+        let gap = out.last_render.replace(started).map(|last| started - last);
+        self.stats
+            .record(gap, started.elapsed(), self.playhead.lead());
     }
 }
 
@@ -877,13 +896,19 @@ impl ApplicationHandler<UserEvent> for App {
                     .map_or(Duration::from_millis(16), |mhz| {
                         Duration::from_secs_f64(1000.0 / mhz as f64)
                     });
-                if interval <= refresh + refresh / 10 {
+                // Whole refreshes per frame: 60 fps on a 100 Hz display would alternate
+                // between one and two refreshes per frame, which scrolls with a judder.
+                let refreshes = (interval.as_secs_f64() / refresh.as_secs_f64() - 0.1)
+                    .ceil()
+                    .max(1.0) as u32;
+                if refreshes == 1 {
                     // At or above the display rate: let vsync pace frames; timers would
                     // drift against it and drop to uneven ~45 fps.
                     out.next_frame = Instant::now();
                     out.window.request_redraw();
                 } else {
                     // Fixed cadence, so render time does not stretch the interval.
+                    let interval = refresh * refreshes;
                     let now = Instant::now();
                     out.next_frame += interval;
                     if out.next_frame + interval < now {
@@ -1142,6 +1167,7 @@ fn main() -> Result<()> {
         preview: None,
         preview_seq: 0,
         quiet_since: None,
+        playhead: playhead::Playhead::default(),
         idle: false,
         tray_login: false,
         stats: RenderStats::default(),
