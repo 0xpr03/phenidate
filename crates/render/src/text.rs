@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use glyphon::{
-    Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
-    TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
+    Attrs, Buffer, Cache, Color, ColorMode, Family, FontSystem, Metrics, Resolution, Shaping,
+    SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,9 @@ impl Text {
         );
         log::info!("fonts: mono {mono_family:?}, sans {sans_family:?}");
         let cache = Cache::new(device);
-        let mut atlas = TextAtlas::new(device, queue, &cache, format);
+        // Surfaces are non-sRGB (colours are written as authored), so text colours must not be
+        // linearised: glyphon's default `Accurate` mode would darken every grey.
+        let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, ColorMode::Web);
         let renderer =
             TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None);
         Self {
