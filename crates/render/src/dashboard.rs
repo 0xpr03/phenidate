@@ -585,8 +585,7 @@ fn draw_timeline(ctx: &mut Ctx<'_, '_>, r: Rect, window: f64) -> ([f32; 2], [f32
         ctx.small(lbl, inner.x, row.y + 2.0 * s, Align::Left, c(Palette::DIM));
     }
     for k in 0..=window.floor() as i64 {
-        let t = now.floor() - k as f64;
-        let x = x_of(t);
+        let x = x_of(now - k as f64);
         if x < plot.x {
             break;
         }
@@ -598,7 +597,7 @@ fn draw_timeline(ctx: &mut Ctx<'_, '_>, r: Rect, window: f64) -> ([f32; 2], [f32
         );
         if k % 2 == 0 {
             ctx.small(
-                &format!("-{}s", (now - t).round()),
+                &format!("-{k}s"),
                 x,
                 plot.bottom() + 3.0 * s,
                 Align::Center,
